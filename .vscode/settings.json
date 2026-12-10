@@ -29,5 +29,6 @@
 
   //"files.exclude": { "**/build": true, ".proj": true, ".local": true },
   "files.exclude": { ".proj": true, ".local": true },
-  "files.eol": "\n"
+  "files.eol": "\n",
+  "python-envs.defaultEnvManager": "ms-python.python:system"
 }
