@@ -1,0 +1,50 @@
+// Default configuration (students): uses the prebuilt image, nothing is built locally.
+// The image is built from ../Dockerfile by .github/workflows/build-image.yml.
+{
+  "name": "C++23 (GCC 15) + Python 3 + Rust",
+  "image": "ghcr.io/ajsarun/cpp-course-devcontainer:latest",
+
+  "remoteUser": "dev",
+  "updateRemoteUserUID": true,
+  "remoteEnv": {
+    "WORKSPACE": "${containerWorkspaceFolder}"
+  },
+
+  // needed by gdb (F5 debugging)
+  "capAdd": ["SYS_PTRACE"],
+  "securityOpt": ["seccomp=unconfined"],
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-vscode.cpptools",
+        "ms-vscode.cpptools-extension-pack",
+        "ms-vscode.cmake-tools",
+        "formulahendry.code-runner",
+        "ms-python.python",
+        "rust-lang.rust-analyzer"
+      ],
+      "settings": {
+        "C_Cpp.default.compilerPath": "/usr/local/bin/g++",
+        "C_Cpp.default.cppStandard": "c++23",
+        "C_Cpp.default.cStandard": "c17",
+        "C_Cpp.debugShortcut": false,
+        "cmake.configureOnOpen": false,
+        "terminal.integrated.defaultProfile.linux": "bash",
+        "python.defaultInterpreterPath": "/usr/bin/python3",
+        "code-runner.executorMap": {
+          "cpp": "proj run \"$fullFileName\"",
+          "python": "python3 -u",
+          "rust": "cd $dir && if cargo locate-project >/dev/null 2>&1; then cargo run -q; else rustc -g -o $fileNameWithoutExt $fileName && ./$fileNameWithoutExt; fi"
+        },
+        "code-runner.runInTerminal": true,
+        "code-runner.saveFileBeforeRun": true
+      }
+    },
+    "codespaces": {
+      "openFiles": ["README.md"]
+    }
+  },
+
+  "postCreateCommand": "g++ --version | head -1 && cmake --version | head -1 && python3 --version && rustc --version"
+}

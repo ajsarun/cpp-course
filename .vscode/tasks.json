@@ -1,0 +1,50 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "proj: run (current file)",
+      "type": "shell",
+      "command": "proj run \"${file}\"",
+      "problemMatcher": ["$gcc"],
+      "presentation": { "focus": true, "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "proj: build (current file)",
+      "type": "shell",
+      "command": "proj build \"${file}\"",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$gcc"],
+      "presentation": { "clear": true }
+    },
+    {
+      "label": "proj: new project",
+      "type": "shell",
+      "command": "proj new ${input:projectName} ${input:projectKind}",
+      "problemMatcher": []
+    },
+    {
+      "label": "proj: install library (current file)",
+      "type": "shell",
+      "command": "proj install \"${file}\"",
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "proj: build all",
+      "type": "shell",
+      "command": "proj all",
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "proj: list",
+      "type": "shell",
+      "command": "proj list",
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    { "id": "projectName", "type": "promptString", "description": "Project name or path under projects/ (e.g. slide6/cpp/bank)" },
+    { "id": "projectKind", "type": "pickString", "description": "Project layout",
+      "options": [ { "label": "single file", "value": "" }, { "label": "multi file (include/ + src/)", "value": "--multi" } ],
+      "default": "" }
+  ]
+}

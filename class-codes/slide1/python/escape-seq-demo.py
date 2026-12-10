@@ -1,0 +1,7 @@
+print("Hello\nWorld!\n")
+print("\"Hello World!\"\n")
+print("\"Hello\tWorld!\"\n")
+print("Hello World!\bAll\n")
+print("Hello World!\rAll\n")
+print("banana\rna\n")
+print("battle\b\b\b\bnana\n")

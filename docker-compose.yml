@@ -1,0 +1,29 @@
+# Alternative to VS Code Dev Containers: run the environment with plain Docker.
+#   docker compose up -d          (downloads the prebuilt image)
+#   docker compose exec dev bash
+#   docker compose down
+# Instructor, to build from the Dockerfile instead:  docker compose up -d --build
+# Linux: HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose up -d --build
+services:
+  dev:
+    image: ghcr.io/ajsarun/cpp-course-devcontainer:latest
+    pull_policy: missing
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        USER_UID: ${HOST_UID:-1000}
+        USER_GID: ${HOST_GID:-1000}
+    volumes:
+      # this folder <-> /workspace inside the container
+      - .:/workspace
+    working_dir: /workspace
+    environment:
+      WORKSPACE: /workspace
+    stdin_open: true
+    tty: true
+    # needed for gdb debugging
+    cap_add:
+      - SYS_PTRACE
+    security_opt:
+      - seccomp:unconfined

@@ -1,0 +1,31 @@
+# Programs built from a single .cpp/.rs file have no extension (hello.cpp -> hello).
+# Ignore every extension-less file, but keep folders, files with an extension,
+# and the extension-less files that belong in the repo.
+*
+!*/
+!*.*
+!Dockerfile
+!Makefile
+!LICENSE
+!README
+!scripts/proj
+
+# ---- build output (kept after the block above so it always wins) --------
+build/
+out/
+target/
+.proj/
+.local/
+__pycache__/
+.venv/
+*.o
+*.obj
+*.a
+*.so
+*.exe
+*.out
+*.dSYM/
+
+# ---- editor / OS --------------------------------------------------------
+.DS_Store
+Thumbs.db

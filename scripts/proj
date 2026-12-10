@@ -1,0 +1,366 @@
+#!/usr/bin/env bash
+# proj - build and run C++ programs in the workspace
+#
+#  * A "project" is any folder (anywhere in the workspace, at any depth) that has a CMakeLists.txt.
+#  * A .cpp file that is NOT inside a project is a stand-alone program (it has its own main()),
+#    and is compiled on its own with g++; the program is put next to it (hello.cpp -> hello).
+set -euo pipefail
+
+# workspace root = the folder that contains scripts/ (works for /workspace, /workspaces/<name>, ...)
+WS="${WORKSPACE:-$(cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/.." && pwd)}"
+WS="$(realpath -- "$WS")"
+PROJECTS="$WS/projects"        # where "proj new <name>" creates projects by default
+# folders that never contain course code
+PRUNE=( -name .git -o -name .devcontainer -o -name .vscode -o -name .local -o -name .proj
+        -o -name build -o -name out -o -name target -o -name node_modules -o -name .venv -o -name __pycache__ )
+PREFIX="$WS/.local"            # "proj install" puts libraries here; every build can find_package() them
+CXXSTD="${CXXSTD:-23}"         # default C++ standard (a project's own set(CMAKE_CXX_STANDARD ..) wins)
+CXX="${CXX:-g++}"
+JOBS="$(nproc 2>/dev/null || echo 2)"
+
+die()  { echo -e "\033[1;31mproj:\033[0m $*" >&2; exit 1; }
+info() { echo -e "\033[1;36m==>\033[0m $*" >&2; }
+rel()  { echo "${1#"$WS"/}"; }
+
+usage() {
+  cat <<USAGE
+Usage: proj <command> [target] [options]
+
+  run     [target] [args...]   build, then run (args go to the program)
+  build   [target] [Release]   build only (default: Debug)
+  install [target]             build a library project and install it into .local/
+                               so other projects can use it with find_package()
+  clean   [target]             delete build output
+  new     <path> [--multi]     create a CMake project: "bank" -> projects/bank,
+                               "class-codes/slide6/bank" -> there (single file, or include/ + src/)
+  list                         list projects and stand-alone .cpp files
+  all     [Release]            build every project (libraries are built + installed first)
+
+[target] can be:
+  - a .cpp/.h file      -> its project, or the file itself if it is not inside a project
+  - a folder            -> the project that contains it
+  - a project name      -> e.g. "circle", or the end of its path such as "slide5/cpp/circle"
+  - nothing             -> the current folder
+USAGE
+}
+
+# ---------------------------------------------------------------- helpers
+
+# nearest folder (from $1 upwards, inside the workspace) that has a CMakeLists.txt
+project_of_dir() {
+  local p="$1"
+  while [[ "$p" == "$WS"/* ]]; do
+    [[ -f "$p/CMakeLists.txt" ]] && { echo "$p"; return 0; }
+    p="$(dirname "$p")"
+  done
+  return 1
+}
+
+# every project in the workspace (outermost CMakeLists.txt folders only)
+all_projects() {
+  local d kept=()
+  while IFS= read -r d; do
+    local k nested=0
+    for k in "${kept[@]+"${kept[@]}"}"; do [[ "$d" == "$k"/* ]] && { nested=1; break; }; done
+    (( nested )) || { kept+=("$d"); echo "$d"; }
+  done < <(find "$WS" -mindepth 2 \( "${PRUNE[@]}" \) -prune -o -name CMakeLists.txt -printf '%h\n' 2>/dev/null \
+             | awk '{ print length($0) "\t" $0 }' | sort -n | cut -f2-)
+}
+
+is_source() { [[ "$1" =~ \.(cpp|cc|cxx|c\+\+)$ ]]; }
+
+# -> "project:<dir>" or "file:<path>"
+resolve() {
+  local arg="${1:-$PWD}" p
+  if [[ -e "$arg" ]]; then
+    p="$(realpath -- "$arg")"
+  elif [[ -e "$WS/$arg" ]]; then
+    p="$(realpath -- "$WS/$arg")"
+  elif [[ -e "$PROJECTS/$arg" ]]; then
+    p="$(realpath -- "$PROJECTS/$arg")"
+  else
+    # look it up among the projects: folder name ("circle") or end of the path ("slide5/cpp/circle")
+    local m=() d a="${arg%/}"
+    while IFS= read -r d; do
+      [[ "$(basename "$d")" == "$a" || "$d" == */"$a" ]] && m+=("$d")
+    done < <(all_projects)
+    (( ${#m[@]} == 1 )) && { echo "project:${m[0]}"; return; }
+    if (( ${#m[@]} > 1 )); then
+      echo "proj: '$arg' matches several projects - use the path instead:" >&2
+      for d in "${m[@]}"; do echo "    proj run $(rel "$d")" >&2; done
+      exit 1
+    fi
+    die "no project or file named '$arg' (try: proj list)"
+  fi
+  [[ "$p" == "$WS"/* || "$p" == "$WS" ]] || die "'$arg' is outside the workspace ($WS)"
+
+  local start="$p"; [[ -f "$p" ]] && start="$(dirname "$p")"
+  local d
+  if d="$(project_of_dir "$start")"; then echo "project:$d"; return; fi
+  if [[ -f "$p" ]] && is_source "$p"; then echo "file:$p"; return; fi
+  if [[ -f "$p" ]]; then die "'$(rel "$p")' is not in a CMake project - open the .cpp file that has main() and try again"; fi
+  die "no CMakeLists.txt in '$(rel "$p")' or above it. Give a .cpp file to run it on its own, or create a project with: proj new <name>"
+}
+
+is_elf() { [[ -f "$1" ]] && [[ "$(head -c4 -- "$1" 2>/dev/null | tr -d '\0')" == $'\x7fELF' ]]; }
+
+# newest executable a project build produced
+find_exe() {
+  local root="$1" f best="" bt=0 t
+  while IFS= read -r f; do
+    is_elf "$f" || continue
+    t=$(stat -c %Y -- "$f")
+    (( t >= bt )) && { bt=$t; best="$f"; }
+  done < <(find "$root/build" -maxdepth 3 -type f -not -path '*/CMakeFiles/*' \
+             -not -name '*.so*' -not -name '*.a' -not -name '*.o' 2>/dev/null)
+  echo "$best"
+}
+
+remember_for_debug() {    # lets VS Code F5 debug the last program built
+  mkdir -p "$WS/.proj"
+  cp -f -- "$1" "$WS/.proj/debug-target"
+  echo "$1" > "$WS/.proj/last-target"
+}
+
+flags_for() { case "$1" in Release) echo "-O2";; RelWithDebInfo) echo "-O2 -g";; *) echo "-g -O0";; esac; }
+
+# ---------------------------------------------------------------- build steps
+
+build_project() {     # $1 root, $2 type
+  local root="$1" type="$2" log
+  # a build/ folder made by another machine/path (e.g. CMake Tools on Windows) can't be reused
+  if [[ -f "$root/build/CMakeCache.txt" ]] && ! grep -qx "CMAKE_HOME_DIRECTORY:INTERNAL=$root" "$root/build/CMakeCache.txt"; then
+    info "removing stale build/ (it was configured from a different folder)"
+    rm -rf "$root/build"
+  fi
+  info "building $(rel "$root") ($type, C++$CXXSTD)"
+  if ! log=$(cmake -S "$root" -B "$root/build" --no-warn-unused-cli \
+              -DCMAKE_BUILD_TYPE="$type" -DCMAKE_CXX_STANDARD="$CXXSTD" \
+              -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON 2>&1); then
+    echo "$log" >&2
+    local pkg; pkg=$(grep -oP 'provided by "\K[^"]+' <<<"$log" | head -n1 || true)
+    if [[ -n "$pkg" ]]; then
+      echo >&2
+      echo "hint: library '$pkg' is not installed yet. Build and install it first, e.g.:" >&2
+      local d; d=$(grep -rlE "project\([[:space:]]*$pkg([[:space:])]|\$)" --include=CMakeLists.txt --exclude-dir=build --exclude-dir=.local "$WS" 2>/dev/null | head -n1 || true)
+      [[ -n "$d" ]] && echo "    proj install $(rel "$(dirname "$d")")" >&2 || echo "    proj install <library project>" >&2
+    fi
+    exit 1
+  fi
+  cmake --build "$root/build" -j "$JOBS"
+  local exe; exe="$(find_exe "$root")"
+  [[ -n "$exe" ]] && remember_for_debug "$exe"
+  return 0
+}
+
+# a stand-alone file's program goes right next to it: hello.cpp -> hello
+exe_of_file() { local s="$1"; echo "${s%.*}"; }
+
+build_file() {        # $1 .cpp, $2 type
+  local src="$1" type="$2"
+  local out; out="$(exe_of_file "$src")"
+  info "compiling $(rel "$src") ($type, C++$CXXSTD, single file)"
+  # shellcheck disable=SC2046
+  "$CXX" -std=c++"$CXXSTD" -Wall -Wextra $(flags_for "$type") -fdiagnostics-color=always \
+         -I"$(dirname "$src")" -I"$(dirname "$src")/include" -o "$out" "$src"
+  remember_for_debug "$out"
+}
+
+# ---------------------------------------------------------------- commands
+
+parse_target_and_type() {   # sets TARGET, TYPE from "$@"
+  TARGET=""; TYPE="Debug"
+  local a
+  for a in "$@"; do
+    case "$a" in
+      Debug|Release|RelWithDebInfo|MinSizeRel) TYPE="$a" ;;
+      *) [[ -z "$TARGET" ]] && TARGET="$a" || die "unexpected argument: $a" ;;
+    esac
+  done
+}
+
+cmd_build() {
+  parse_target_and_type "$@"
+  local r; r="$(resolve "$TARGET")"
+  case "$r" in
+    project:*) build_project "${r#project:}" "$TYPE" ;;
+    file:*)    build_file    "${r#file:}"    "$TYPE" ;;
+  esac
+}
+
+cmd_run() {
+  # the first argument is the target if it names a project/file/folder; the rest go to the program
+  local target=""
+  if [[ $# -gt 0 && "$1" =~ \.(cpp|cc|cxx|c\+\+|h|hpp|hh|hxx)$ && ! -e "$1" ]]; then
+    die "file not found: $1"
+  fi
+  if [[ $# -gt 0 ]]; then
+    if [[ -d "$1" ]] || { [[ -f "$1" ]] && [[ "$1" =~ \.(cpp|cc|cxx|c\+\+|h|hpp|hh|hxx|txt)$ ]]; } \
+       || [[ -e "$WS/$1" ]] || [[ -e "$PROJECTS/$1" ]] || grep -q "/${1%/}\$" <<<"$(all_projects)"; then
+      target="$1"; shift
+    fi
+  fi
+  local r exe dir; r="$(resolve "$target")"
+  case "$r" in
+    project:*)
+      dir="${r#project:}"
+      build_project "$dir" Debug
+      exe="$(find_exe "$dir")"
+      [[ -n "$exe" ]] || die "$(rel "$dir") built no program (is it a library? then use: proj install $(rel "$dir"))" ;;
+    file:*)
+      build_file "${r#file:}" Debug
+      exe="$(exe_of_file "${r#file:}")"
+      dir="$(dirname "${r#file:}")" ;;
+  esac
+  info "running $(rel "$exe") $*"
+  echo "----------------------------------------" >&2
+  cd "$dir" && exec "$exe" "$@"
+}
+
+cmd_install() {
+  parse_target_and_type "$@"
+  local r; r="$(resolve "$TARGET")"
+  [[ "$r" == project:* ]] || die "install needs a CMake project"
+  local root="${r#project:}"
+  build_project "$root" "$TYPE"
+  info "installing $(rel "$root") into $(rel "$PREFIX")"
+  cmake --install "$root/build" --prefix "$PREFIX"
+}
+
+cmd_clean() {
+  local r; r="$(resolve "${1:-}")"
+  case "$r" in
+    project:*) rm -rf "${r#project:}/build"; info "cleaned $(rel "${r#project:}")" ;;
+    file:*)    local f="${r#file:}"; rm -f "$(exe_of_file "$f")"
+               info "cleaned $(rel "$f")" ;;
+  esac
+}
+
+cmd_new() {
+  local name="${1:-}" multi="${2:-}"
+  [[ -n "$name" ]] || die "usage: proj new <name or path> [--multi]"
+  name="${name%/}"
+  local seg; IFS='/' read -ra segs <<<"$name"
+  for seg in "${segs[@]}"; do
+    [[ "$seg" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die "invalid name '$name' (use letters, digits, _ - . and /)"
+  done
+  [[ -z "$multi" || "$multi" == "--multi" ]] || die "unknown option: $multi"
+  # "class-codes/slide6/bank" -> created there if class-codes/ exists; "bank" -> projects/bank
+  local root exe; exe="$(basename "$name")"
+  if [[ "$name" == */* && -d "$WS/${name%%/*}" ]]; then root="$WS/$name"; else root="$PROJECTS/$name"; fi
+  [[ -e "$root" ]] && die "$(rel "$root") already exists"
+  mkdir -p "$root"
+
+  cat > "$root/CMakeLists.txt" <<CMAKE
+cmake_minimum_required(VERSION 3.25)
+project($exe LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# All .cpp files in this folder and its subfolders (except build/) become one program.
+# Adding a new .cpp file is enough: the next build picks it up.
+file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS \${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
+list(FILTER SOURCES EXCLUDE REGEX "/build/")
+
+add_executable($exe \${SOURCES})
+if(EXISTS \${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_include_directories($exe PRIVATE \${CMAKE_CURRENT_SOURCE_DIR}/include)
+endif()
+target_compile_options($exe PRIVATE -Wall -Wextra -Wpedantic)
+
+# Using a library installed with "proj install", e.g.:
+#   find_package(myio REQUIRED)
+#   target_link_libraries($exe PRIVATE myio::myio)
+CMAKE
+
+  if [[ "$multi" == "--multi" ]]; then
+    mkdir -p "$root/include" "$root/src"
+    cat > "$root/include/greeter.hpp" <<'CPP'
+#pragma once
+#include <string>
+#include <string_view>
+
+std::string greet(std::string_view name);
+CPP
+    cat > "$root/src/greeter.cpp" <<'CPP'
+#include "greeter.hpp"
+#include <format>
+
+std::string greet(std::string_view name) {
+    return std::format("Hello, {}!", name);
+}
+CPP
+    cat > "$root/src/main.cpp" <<'CPP'
+#include "greeter.hpp"
+#include <print>
+
+int main(int argc, char* argv[]) {
+    std::println("{}", greet(argc > 1 ? argv[1] : "C++23"));
+}
+CPP
+  else
+    cat > "$root/main.cpp" <<'CPP'
+#include <print>
+
+int main() {
+    std::println("Hello, C++23!");
+}
+CPP
+  fi
+  info "created $(rel "$root")"
+  ( cd "$root" && find . -type f | sort | sed 's|^\./|    |' )
+  echo "next: proj run $(rel "$root")"
+}
+
+cmd_list() {
+  local d kind
+  echo "CMake projects (proj run <path>):"
+  while IFS= read -r d; do
+    if grep -qiE 'add_executable' "$d/CMakeLists.txt"; then kind="program"; else kind="library"; fi
+    printf "  %-50s %s\n" "$(rel "$d")" "$kind"
+  done < <(all_projects)
+
+  echo
+  echo "Stand-alone .cpp files (proj run <file>):"
+  local projs; mapfile -t projs < <(all_projects)
+  local f p inside
+  while IFS= read -r f; do
+    inside=0
+    for p in "${projs[@]+"${projs[@]}"}"; do [[ "$f" == "$p"/* ]] && { inside=1; break; }; done
+    (( inside )) || echo "  $(rel "$f")"
+  done < <(find "$WS" \( "${PRUNE[@]}" \) -prune -o -type f \( -name '*.cpp' -o -name '*.cc' -o -name '*.cxx' \) -print | sort)
+}
+
+cmd_all() {
+  local type="${1:-Debug}" d ok=() fail=() libs=() apps=()
+  while IFS= read -r d; do
+    if grep -qiE 'add_library' "$d/CMakeLists.txt"; then libs+=("$d"); else apps+=("$d"); fi
+  done < <(all_projects)
+  for d in "${libs[@]+"${libs[@]}"}"; do
+    if ( build_project "$d" "$type" && cmake --install "$d/build" --prefix "$PREFIX" >/dev/null ); then ok+=("$d"); else fail+=("$d"); fi
+  done
+  for d in "${apps[@]+"${apps[@]}"}"; do
+    if ( build_project "$d" "$type" ); then ok+=("$d"); else fail+=("$d"); fi
+  done
+  echo
+  for d in "${ok[@]+"${ok[@]}"}";   do echo -e "  \033[32mOK  \033[0m $(rel "$d")"; done
+  for d in "${fail[@]+"${fail[@]}"}"; do echo -e "  \033[31mFAIL\033[0m $(rel "$d")"; done
+  (( ${#fail[@]} == 0 ))
+}
+
+# ---------------------------------------------------------------- main
+[[ $# -gt 0 ]] || { usage; exit 0; }
+cmd="$1"; shift
+case "$cmd" in
+  run)            cmd_run "$@" ;;
+  build)          cmd_build "$@" ;;
+  install)        cmd_install "$@" ;;
+  clean)          cmd_clean "$@" ;;
+  new)            cmd_new "$@" ;;
+  list|ls)        cmd_list ;;
+  all)            cmd_all "$@" ;;
+  -h|--help|help) usage ;;
+  *)              usage; exit 1 ;;
+esac

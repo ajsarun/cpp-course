@@ -1,0 +1,33 @@
+{
+  // Hide the C/C++ extension's own "Run/Debug C/C++ File" button: it compiles only the
+  // open file with g++-14, so multi-file projects fail. Use F5 / Ctrl+F5 / Run Task instead.
+  "C_Cpp.debugShortcut": false,
+
+  "C_Cpp.default.compilerPath": "/usr/local/bin/g++",
+  "C_Cpp.default.cppStandard": "c++23",
+  "C_Cpp.default.includePath": ["${workspaceFolder}/**", "${workspaceFolder}/.local/include"],
+
+  // projects are built with "proj", not with CMake Tools
+  "cmake.configureOnOpen": false,
+  "cmake.ignoreCMakeListsMissing": true,
+
+  // Code Runner (formulahendry.code-runner): the ▷ button / Ctrl+Alt+N
+  // C++ goes through "proj run": a stand-alone .cpp is compiled on its own,
+  // a file inside a CMake project builds and runs the whole project.
+  "code-runner.executorMap": {
+    "cpp": "proj run \"$fullFileName\"",
+    "python": "python3 -u",
+    // Rust: inside a Cargo project -> cargo run; a single .rs file -> rustc into build/
+    "rust": "cd $dir && if cargo locate-project >/dev/null 2>&1; then cargo run -q; else mkdir -p build && rustc -g -o build/$fileNameWithoutExt $fileName && ./build/$fileNameWithoutExt; fi"
+  },
+  "code-runner.runInTerminal": true,
+  "code-runner.saveFileBeforeRun": true,
+  "code-runner.clearPreviousOutput": true,
+  "code-runner.ignoreSelection": true,
+
+  "python.defaultInterpreterPath": "/usr/bin/python3",
+
+  //"files.exclude": { "**/build": true, ".proj": true, ".local": true },
+  "files.exclude": { ".proj": true, ".local": true },
+  "files.eol": "\n"
+}

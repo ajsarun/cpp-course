@@ -1,0 +1,20 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "C++: current file / project",
+      "type": "cppdbg",
+      "request": "launch",
+      "preLaunchTask": "proj: build (current file)",
+      "program": "${workspaceFolder}/.proj/debug-target",
+      "args": [],
+      "cwd": "${fileDirname}",
+      "externalConsole": false,
+      "MIMode": "gdb",
+      "miDebuggerPath": "/usr/bin/gdb",
+      "setupCommands": [
+        { "description": "Pretty-print STL containers", "text": "-enable-pretty-printing", "ignoreFailures": true }
+      ]
+    }
+  ]
+}

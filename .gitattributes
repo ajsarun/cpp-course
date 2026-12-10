@@ -1,0 +1,7 @@
+# Keep Linux line endings for everything used inside the container
+# (a CRLF in scripts/proj would break it on Windows checkouts)
+* text=auto eol=lf
+*.exe binary
+*.png binary
+*.jpg binary
+*.pdf binary

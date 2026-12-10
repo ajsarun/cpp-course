@@ -1,0 +1,10 @@
+{
+    "cmake":
+{
+    
+    "cmake.configureSettings": {
+    "CMAKE_INSTALL_PREFIX": "D:/mylibs",
+    "CMAKE_PREFIX_PATH": "D:/mylibs"
+    }
+}
+}
