@@ -26,7 +26,7 @@ Three ways to use it:
 2. [Running code](#2-running-code)
 3. [Student workflow: save, update, submit](#3-student-workflow-save-update-submit)
 4. [Troubleshooting](#4-troubleshooting)
-5. [Notes for the instructor](#5-notes-for-the-instructor)
+5. [Notes](#5-notes)
 
 ---
 
@@ -235,32 +235,11 @@ The file has Windows line endings (CRLF). In VS Code click `CRLF` in the status 
 
 ---
 
-## 5. Notes for the instructor
+## 5. Notes 
 
 ### Publishing the environment image
 The image is built by GitHub Actions (`.github/workflows/build-image.yml`) for x86-64 and ARM64
-and published to `ghcr.io/ajsarun/cpp-course-devcontainer`. Students only download it.
-
-**First time:**
-1. Create the repository **ajsarun/cpp-course** on GitHub (**public**, so students can fork it and Actions/Packages are free) and push this folder.
-2. Open the **Actions** tab. *Build dev container image* starts automatically
-   (or run it by hand: **Build dev container image → Run workflow**).
-   The first build takes a while because the ARM64 image is built under emulation; later builds reuse the cache.
-3. When it succeeds, make the image public (new packages are private):
-   **github.com/ajsarun → Packages → cpp-course-devcontainer → Package settings → Change visibility → Public**.
-4. Test: create a codespace from the repository. The terminal should print the tool versions within a few minutes.
-5. Give students the repository link.
-
-**Changing the environment later:**
-1. Edit `Dockerfile` (or `.devcontainer/proj-wrapper.sh`).
-2. Test locally: `F1` → **Dev Containers: Reopen in Container** → **Instructor: build from Dockerfile**.
-3. Push to `main`. The workflow publishes a new `latest` image (each build is also tagged with its commit SHA).
-4. Tell students to Sync fork, pull and do a full rebuild (see [Troubleshooting](#which-reload-do-i-need)).
-
-To freeze the environment for a semester, replace `:latest` in `.devcontainer/devcontainer.json` with a commit-SHA tag.
-
-Changes to `.devcontainer/devcontainer.json`, `.vscode/` or `scripts/proj` do **not** need a new image:
-students get them with Sync fork + pull (+ Rebuild Container for `devcontainer.json`).
+and published to `ghcr.io/ajsarun/cpp-course-devcontainer`. Students only download, it make the first start much faster for students.  
 
 ### Other notes
 - Students' forks never build or publish images: the workflow only runs in `ajsarun/cpp-course`.
